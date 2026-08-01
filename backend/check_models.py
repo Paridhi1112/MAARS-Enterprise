@@ -7,8 +7,11 @@ output_file = "models_list.txt"
 with open(output_file, "w") as f:
     f.write("Script started\n")
     try:
-        os.environ["GOOGLE_API_KEY"] = "AIzaSyBPrr4YdnWBB9afPLqLsCsqKnDlVZwKvG4"
-        genai.configure(api_key=os.environ["GOOGLE_API_KEY"])
+        google_api_key = os.getenv("GOOGLE_API_KEY", "").strip()
+        if not google_api_key:
+            raise RuntimeError("GOOGLE_API_KEY is not set. Add it to your environment before running this script.")
+
+        genai.configure(api_key=google_api_key)
         f.write("Configured API Key\n")
 
         f.write("--- Start Listing ---\n")

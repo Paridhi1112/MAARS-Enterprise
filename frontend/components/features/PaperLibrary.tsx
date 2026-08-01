@@ -81,7 +81,7 @@ export const PaperLibrary = ({
                         {activeTab === 'my' && (
                             <Button
                                 onClick={onBack}
-                                className="bg-white text-black hover:bg-white/90"
+                                className="bg-accent-primary text-white hover:bg-accent-primary/90 shadow-[0_0_20px_rgba(139,92,246,0.25)] border-none"
                             >
                                 Start Researching
                             </Button>
