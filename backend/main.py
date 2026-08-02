@@ -26,7 +26,7 @@ import uvicorn  # type: ignore
 import uuid
 import asyncio
 import time
-from langchain_google_genai import ChatGoogleGenerativeAI  # type: ignore
+from langchain_groq import ChatGroq  # type: ignore
 from langchain_core.messages import HumanMessage  # type: ignore
 from tavily import TavilyClient  # type: ignore
 
@@ -56,19 +56,19 @@ def load_environment() -> None:
 
 load_environment()
 
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
-if not GOOGLE_API_KEY:
-    raise RuntimeError("GOOGLE_API_KEY is not configured. Add it to backend/.env")
+if not GROQ_API_KEY:
+    raise RuntimeError("GROQ_API_KEY is not configured. Add it to backend/.env")
 if not TAVILY_API_KEY:
     raise RuntimeError("TAVILY_API_KEY is not configured. Add it to backend/.env")
 
-os.environ["GOOGLE_API_KEY"] = GOOGLE_API_KEY
+os.environ["GROQ_API_KEY"] = GROQ_API_KEY
 os.environ["TAVILY_API_KEY"] = TAVILY_API_KEY
 
 # Initialize clients
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-pro", google_api_key=GOOGLE_API_KEY, temperature=0.3)
+llm = ChatGroq(model="llama-3.3-70b-versatile", api_key=GROQ_API_KEY, temperature=0.3)
 tavily_client = TavilyClient(api_key=TAVILY_API_KEY)
 
 async def invoke_llm_with_timeout(prompt: str, timeout_seconds: int = 30) -> str:
@@ -210,6 +210,51 @@ def search_web(query: str, max_results: int = 5) -> List[dict]:
     except Exception as e:
         print(f"Search error: {e}")
         return []
+
+def _normalize_title_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+def _should_regenerate_title(title: str, topic: str) -> bool:
+    cleaned_title = title.strip().strip('"').strip("'")
+    if not cleaned_title:
+        return True
+    if len(cleaned_title.split()) <= 3:
+        return True
+    return _normalize_title_text(cleaned_title) == _normalize_title_text(topic)
+
+def _extract_planning_topic(value: str) -> str:
+    lines = [line.strip() for line in value.splitlines() if line.strip()]
+    if not lines:
+        return value.strip()
+
+    for line in lines:
+        heading_match = re.match(r"^#{1,6}\s+(.*)$", line)
+        if heading_match:
+            return heading_match.group(1).strip().strip('"').strip("'")
+
+    first_line = lines[0]
+    for marker in ("Please Provide:", "Please provide:", "Analysis, Applications, and Future Directions"):
+        if marker in first_line:
+            first_line = first_line.split(marker, 1)[0].strip()
+
+    return first_line.strip().strip('"').strip("'")
+
+async def _generate_formal_title(topic: str, sections: Optional[List[dict]] = None) -> str:
+    section_names = ", ".join(s.get("name", "") for s in (sections or []) if s.get("name"))
+    prompt = (
+        f'Generate a single formal IEEE academic paper title for a research paper about: "{topic}". '
+        f"The paper covers these sections: {section_names or 'General research sections'}. "
+        "Do not reuse the topic verbatim as the title. Return ONLY the title text, nothing else. No quotes, no explanation."
+    )
+    try:
+        generated_title = await invoke_llm_with_timeout(prompt, timeout_seconds=10)
+        cleaned_title = generated_title.strip().strip('"').strip("'")
+        if cleaned_title:
+            return cleaned_title
+    except Exception as e:
+        print(f"Title generation failed, using fallback: {e}")
+
+    return f"A Comprehensive Study on {topic.title()}: Analysis, Applications, and Future Directions"
 
 def create_pdf(title: str, content: str) -> bytes:
     """Generate PDF from markdown content."""
@@ -438,21 +483,16 @@ Return the outline as a JSON object with this structure:
         end = content.rfind('}') + 1
         if start != -1 and end > start:
             outline = json.loads(content[start:end])  # type: ignore
+            outline_title = str(outline.get("title", "")).strip()
+            if _should_regenerate_title(outline_title, request.topic):
+                outline["title"] = await _generate_formal_title(request.topic, outline.get("sections", []))
             return {"outline": outline, "search_results": search_results}
         else:
             raise ValueError("No valid JSON found in LLM response")
     except Exception as e:
         print(f"Error planning research: {e}")
         # Return a fallback outline instead of crashing
-        # Generate a proper academic title from the topic
-        try:
-            title_content = await invoke_llm_with_timeout(
-                f"Generate a single formal IEEE academic paper title for a research paper about: \"{request.topic}\". Return ONLY the title text, nothing else. No quotes, no explanation.",  # type: ignore
-                timeout_seconds=10
-            )
-            fallback_title = title_content.strip().strip('"').strip("'")
-        except Exception:
-            fallback_title = f"A Comprehensive Study on {request.topic.title()}: Analysis, Applications, and Future Directions"
+        fallback_title = await _generate_formal_title(request.topic)
         
         fallback_outline = {  # type: ignore
             "title": fallback_title,
@@ -477,9 +517,10 @@ async def plan_research_alias(request: PlanRequest):
 @app.post("/refine-topic")
 async def refine_topic(request: RefineTopicRequest):
     """Refine the research topic based on user input."""
+    extracted_topic = _extract_planning_topic(request.topic_input)
     prompt = f"""You are a research advisor for a "{request.profession}". 
     current topic: "{request.current_topic}"
-    User input: "{request.topic_input}"
+    User input: "{extracted_topic}"
 
     If the user input is a new topic proposal, set it as the refined topic.
     If the user is ignoring the current topic, just acknowledge the new input.
@@ -496,11 +537,15 @@ async def refine_topic(request: RefineTopicRequest):
         end = content.rfind('}') + 1
         if start != -1 and end > start:
             json_str = content[start:end]  # type: ignore
-            return json.loads(json_str)
-        return {"message": "Could not parse response", "refined_topic": None}
+            result = json.loads(json_str)
+            refined_topic = str(result.get("refined_topic") or "").strip()
+            if not refined_topic or _normalize_title_text(refined_topic) == _normalize_title_text(request.topic_input):
+                result["refined_topic"] = extracted_topic
+            return result
+        return {"message": "Could not parse response", "refined_topic": extracted_topic}
     except Exception as e:
         print(f"Refine topic error: {e}")
-        return {"message": "I can help you research that. Shall we proceed with planning?", "refined_topic": request.topic_input}
+        return {"message": "I can help you research that. Shall we proceed with planning?", "refined_topic": extracted_topic}
 
 @app.post("/refine-plan")
 async def refine_plan(request: RefinePlanRequest):

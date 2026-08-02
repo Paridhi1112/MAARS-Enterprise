@@ -133,7 +133,7 @@ export const LandingHero = ({ onGetStarted }: LandingHeroProps) => {
                             <FeatureCard
                                 icon={<Zap className="w-6 h-6 text-white" />}
                                 title="AI-Powered Generation"
-                                description="Leverage advanced Gemini 2.5 Pro to generate comprehensive research papers in minutes, not days."
+                                description="Leverage Groq-powered models to generate comprehensive research papers in minutes, not days."
                             />
                             <FeatureCard
                                 icon={<FileText className="w-6 h-6 text-white" />}
