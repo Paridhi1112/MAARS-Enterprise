@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { FileDown, Save, ArrowLeft, MoreHorizontal, CheckCircle, RefreshCcw, Download, Globe, FileText, Share2, Printer } from 'lucide-react';
+import { Save, ArrowLeft, CheckCircle, RefreshCcw, Download, Globe, FileText, Edit3, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { usePlagiarism } from '../../hooks/usePlagiarism';
 import { PlagiarismButton } from './plagiarism/PlagiarismButton';
@@ -16,6 +16,10 @@ interface ResearchEditorProps {
     onBack: () => void;
     onSave: () => void;
     onPublish: () => void;
+    onHumanize: () => Promise<string | null>;
+    onContentChange: (content: string) => void;
+    allowEditing: boolean;
+    isHumanizing: boolean;
 }
 
 export const ResearchEditor = ({
@@ -26,7 +30,11 @@ export const ResearchEditor = ({
     currentSection,
     onBack,
     onSave,
-    onPublish
+    onPublish,
+    onHumanize,
+    onContentChange,
+    allowEditing,
+    isHumanizing
 }: ResearchEditorProps) => {
     const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -52,11 +60,29 @@ export const ResearchEditor = ({
         startScan("current-paper-" + Date.now(), paperContent);
     };
 
+    const handleHumanizeClick = async () => {
+        setShowNotification("Humanizing paper...");
+        const humanizedContent = await onHumanize();
+
+        if (humanizedContent) {
+            setShowNotification("Humanized successfully. Re-scanning plagiarism...");
+            startScan("current-paper-" + Date.now(), humanizedContent);
+        } else {
+            setShowNotification("Humanize failed. Please try again.");
+        }
+
+        setTimeout(() => setShowNotification(null), 3000);
+    };
+
     const [showNotification, setShowNotification] = useState<string | null>(null);
 
-    const handleAction = (action: string, handler: () => void) => {
-        handler();
-        setShowNotification(action);
+    const handleAction = async (action: string, handler: () => void | Promise<void>) => {
+        try {
+            await handler();
+            setShowNotification(action);
+        } catch {
+            setShowNotification("Action failed. Please try again.");
+        }
         setTimeout(() => setShowNotification(null), 3000);
     };
 
@@ -99,22 +125,37 @@ export const ResearchEditor = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleAction("Draft saved successfully", onSave)}
-                        className="text-white/60 hover:text-white hover:bg-white/5 gap-2 hidden sm:flex"
-                    >
-                        <Save className="w-4 h-4" /> <span className="hidden sm:inline">Save Draft</span>
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleAction("Paper published successfully", onPublish)}
-                        className="text-white/60 hover:text-white hover:bg-white/5 gap-2 hidden sm:flex"
-                    >
-                        <Globe className="w-4 h-4" /> <span className="hidden sm:inline">Publish</span>
-                    </Button>
+                    {allowEditing && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleHumanizeClick}
+                            disabled={isHumanizing || isGenerating}
+                            className="text-white/60 hover:text-white hover:bg-white/5 gap-2 hidden sm:flex"
+                        >
+                            <Sparkles className="w-4 h-4" /> <span className="hidden sm:inline">{isHumanizing ? "Humanizing" : "Humanize"}</span>
+                        </Button>
+                    )}
+                    {allowEditing && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleAction("Draft saved successfully", onSave)}
+                            className="text-white/60 hover:text-white hover:bg-white/5 gap-2 hidden sm:flex"
+                        >
+                            <Save className="w-4 h-4" /> <span className="hidden sm:inline">{allowEditing ? "Save Changes" : "Save Draft"}</span>
+                        </Button>
+                    )}
+                    {allowEditing && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleAction("Paper published successfully", onPublish)}
+                            className="text-white/60 hover:text-white hover:bg-white/5 gap-2 hidden sm:flex"
+                        >
+                            <Globe className="w-4 h-4" /> <span className="hidden sm:inline">Publish</span>
+                        </Button>
+                    )}
 
                     {/* Plagiarism Button */}
                     <PlagiarismButton
@@ -122,7 +163,7 @@ export const ResearchEditor = ({
                         isScanning={isScanning}
                         progress={plagiarismProgress}
                         result={plagiarismResult ? { ...plagiarismResult, status: plagiarismResult.status } : null}
-                        disabled={isGenerating || !paperContent}
+                        disabled={isGenerating || isHumanizing || !paperContent}
                     />
 
                     <div className="h-4 w-px bg-white/10 mx-2" />
@@ -162,10 +203,34 @@ export const ResearchEditor = ({
                             <FileText className="w-24 h-24 text-white" />
                         </div>
 
-                        <article className="prose prose-invert max-w-none prose-headings:font-bold prose-headings:tracking-tight prose-h1:text-4xl prose-h1:mb-8 prose-p:leading-relaxed prose-p:text-white/70 prose-li:text-white/70">
-                            {paperContent ? (
+                        {allowEditing && !isGenerating ? (
+                            <div className="space-y-6">
+                                <div className="rounded-xl border border-white/5 bg-black/30 p-4">
+                                    <div className="flex items-center gap-2 mb-3 text-white/50 text-xs uppercase tracking-widest">
+                                        <Edit3 className="w-3.5 h-3.5" /> Editable Markdown
+                                    </div>
+                                    <textarea
+                                        value={paperContent}
+                                        onChange={(e) => onContentChange(e.target.value)}
+                                        className="w-full min-h-[52vh] bg-transparent text-white/80 placeholder:text-white/20 border-0 outline-none resize-y font-mono text-sm leading-7"
+                                        placeholder="Write or refine the paper in markdown..."
+                                    />
+                                </div>
+
+                                <div className="rounded-xl border border-white/5 bg-[#0B0B0B] p-6">
+                                    <div className="flex items-center gap-2 mb-4 text-white/50 text-xs uppercase tracking-widest">
+                                        <FileText className="w-3.5 h-3.5" /> Live Preview
+                                    </div>
+                                    <article className="prose prose-invert max-w-none prose-headings:font-bold prose-headings:tracking-tight prose-h1:text-4xl prose-h1:mb-8 prose-p:leading-relaxed prose-p:text-white/70 prose-li:text-white/70">
+                                        <ReactMarkdown>{paperContent}</ReactMarkdown>
+                                    </article>
+                                </div>
+                            </div>
+                        ) : paperContent ? (
+                            <article className="prose prose-invert max-w-none prose-headings:font-bold prose-headings:tracking-tight prose-h1:text-4xl prose-h1:mb-8 prose-p:leading-relaxed prose-p:text-white/70 prose-li:text-white/70">
                                 <ReactMarkdown>{paperContent}</ReactMarkdown>
-                            ) : (
+                            </article>
+                        ) : (
                                 <div className="flex flex-col items-center justify-center h-[40vh] text-white/20 space-y-4">
                                     <div className="relative">
                                         <div className="w-16 h-16 rounded-full border-2 border-white/10 animate-[spin_3s_linear_infinite]" />
@@ -174,8 +239,7 @@ export const ResearchEditor = ({
                                     </div>
                                     <p className="text-sm font-mono uppercase tracking-wider animate-pulse">Initializing Research Agent Swarm...</p>
                                 </div>
-                            )}
-                        </article>
+                        )}
 
                         {/* Footer of the paper */}
                         {!isGenerating && paperContent && (

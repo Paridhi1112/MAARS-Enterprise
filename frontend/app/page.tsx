@@ -34,6 +34,9 @@ interface Paper {
     content: string;
     created_at: string;
     author?: string; // For community papers
+    is_public?: boolean;
+    source_paper_id?: string;
+    updated_at?: string;
 }
 
 interface Section {
@@ -71,8 +74,11 @@ export default function Home() {
     // Writing State
     const [paperContent, setPaperContent] = useState("");
     const [isGenerating, setIsGenerating] = useState(false);
+    const [isHumanizing, setIsHumanizing] = useState(false);
     const [currentSection, setCurrentSection] = useState("");
     const [progress, setProgress] = useState(0);
+    const [selectedPaper, setSelectedPaper] = useState<Paper | null>(null);
+    const [editorReturnTo, setEditorReturnTo] = useState<"dashboard" | "library">("dashboard");
 
     // Library State
     const [myPapers, setMyPapers] = useState<Paper[]>([]);
@@ -123,6 +129,8 @@ export default function Home() {
         setTopic("");
         setOutline(null);
         setPaperContent("");
+        setSelectedPaper(null);
+        setEditorReturnTo("dashboard");
     };
 
     // ============================================================================
@@ -222,6 +230,8 @@ export default function Home() {
         setAppState("writing");
         setIsGenerating(true);
         setPaperContent(`# ${outline.title}\n\n`); // Initialize with title
+        setSelectedPaper(null);
+        setEditorReturnTo("dashboard");
 
         try {
             for (let i = 0; i < outline.sections.length; i++) {
@@ -305,26 +315,76 @@ export default function Home() {
         }
     };
 
-    const handleSavePaper = async () => {
-        if (!user || !outline) return;
+    const savePaperContent = async (contentToSave: string) => {
+        if (!user || !outline) return null;
         try {
-            const response = await fetch(`${BACKEND_URL}/papers`, {
-                method: "POST",
+            const payload = {
+                title: outline.title,
+                content: contentToSave,
+                user_id: user.id,
+                is_public: selectedPaper?.is_public ?? false,
+                author: selectedPaper?.author || `${user.first_name} ${user.last_name}`,
+                source_paper_id: selectedPaper?.source_paper_id || selectedPaper?.id
+            };
+
+            const response = await fetch(
+                selectedPaper
+                    ? `${BACKEND_URL}/papers/${selectedPaper.id}`
+                    : `${BACKEND_URL}/papers`,
+                {
+                method: selectedPaper ? "PUT" : "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    title: outline.title,
-                    content: paperContent,
-                    user_id: user.id,
-                    is_public: false,
-                    author: `${user.first_name} ${user.last_name}`
-                }),
+                body: JSON.stringify(payload),
             });
 
             if (!response.ok) throw new Error("Failed to save");
+            const data = await response.json();
+            if (selectedPaper) {
+                if (Array.isArray(data.papers) && data.papers.length > 0) {
+                    setSelectedPaper(data.papers[0]);
+                }
+            } else if (data?.id) {
+                setSelectedPaper(data);
+            }
             fetchPapers(); // Refresh library
+            return data;
         } catch (error) {
             console.error("Save failed:", error);
             // Error handling could be improved here too, but focusing on success path
+            return null;
+        }
+    };
+
+    const handleSavePaper = async () => {
+        await savePaperContent(paperContent);
+    };
+
+    const handleHumanizePaper = async (): Promise<string | null> => {
+        if (!paperContent) return null;
+        setIsHumanizing(true);
+        try {
+            const response = await fetch(`${BACKEND_URL}/humanize`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    title: outline?.title || selectedPaper?.title || "Research Paper",
+                    content: paperContent,
+                }),
+            });
+
+            if (!response.ok) throw new Error("Failed to humanize");
+            const data = await response.json();
+            if (data.humanized_content) {
+                setPaperContent(data.humanized_content);
+                await savePaperContent(data.humanized_content);
+                return data.humanized_content;
+            }
+            return null;
+        } catch (error) {
+            console.error("Humanize failed:", error);
+            return null;
+        } finally {
+            setIsHumanizing(false);
         }
     };
 
@@ -340,7 +400,8 @@ export default function Home() {
                     content: paper.content,
                     user_id: user.id,
                     is_public: true,
-                    author: `${user.first_name} ${user.last_name}`
+                    author: `${user.first_name} ${user.last_name}`,
+                    source_paper_id: paper.id !== "draft" ? paper.id : undefined
                 }),
             });
 
@@ -437,6 +498,8 @@ export default function Home() {
                         setMessages([]);
                         setOutline(null);
                         setPaperContent("");
+                        setSelectedPaper(null);
+                        setEditorReturnTo("dashboard");
                         setSuggestedTopics([]);
                     }}
                     onViewLibrary={() => setAppState('library')}
@@ -468,7 +531,7 @@ export default function Home() {
                     isGenerating={isGenerating}
                     progress={progress}
                     currentSection={currentSection}
-                    onBack={() => setAppState('dashboard')}
+                    onBack={() => setAppState(editorReturnTo)}
                     onSave={handleSavePaper}
                     onPublish={() => {
                         // Create a temporary paper object to reuse the existing publish logic
@@ -481,6 +544,10 @@ export default function Home() {
                             created_at: new Date().toISOString()
                         });
                     }}
+                    onHumanize={handleHumanizePaper}
+                    onContentChange={setPaperContent}
+                    allowEditing={!!user && !isGenerating && (!selectedPaper || selectedPaper.user_id === user.id) }
+                    isHumanizing={isHumanizing}
                 />
             )}
 
@@ -492,6 +559,15 @@ export default function Home() {
                         setAppState('writing');
                         setPaperContent(paper.content);
                         setOutline({ title: paper.title, sections: [] }); // Mock outline
+                        setSelectedPaper(paper);
+                        setEditorReturnTo("library");
+                    }}
+                    onEditPaper={(paper) => {
+                        setAppState('writing');
+                        setPaperContent(paper.content);
+                        setOutline({ title: paper.title, sections: [] });
+                        setSelectedPaper(paper);
+                        setEditorReturnTo("library");
                     }}
                     onDeletePaper={handleDeletePaper}
                     onPublishPaper={handlePublishPaper}

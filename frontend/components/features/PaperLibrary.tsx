@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { FileText, Globe, Lock, Trash2, Eye, Share2, Upload, Calendar, Search, Filter } from 'lucide-react';
+import { FileText, Globe, Lock, Trash2, Eye, Share2, Upload, Calendar, Search, Filter, Edit3 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 
 interface PaperLibraryProps {
     myPapers: any[];
     communityPapers: any[];
     onViewPaper: (paper: any) => void;
+    onEditPaper: (paper: any) => void;
     onDeletePaper: (id: string) => void;
     onPublishPaper: (paper: any) => void;
     onUnpublishPaper: (id: string) => void;
@@ -18,6 +19,7 @@ export const PaperLibrary = ({
     myPapers,
     communityPapers,
     onViewPaper,
+    onEditPaper,
     onDeletePaper,
     onPublishPaper,
     onUnpublishPaper,
@@ -132,6 +134,12 @@ export const PaperLibrary = ({
                                         <div className="flex gap-1 -mr-2">
                                             {/* Actions fade in on hover */}
                                             <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200">
+                                                {activeTab === 'my' && (
+                                                    <Button variant="ghost" size="sm" onClick={() => onEditPaper(paper)} title="Edit" className="h-8 w-8 p-0 text-white/40 hover:bg-white/10 hover:text-white">
+                                                        <Edit3 className="w-4 h-4" />
+                                                    </Button>
+                                                )}
+
                                                 {activeTab === 'my' && (
                                                     published ? (
                                                         <Button variant="ghost" size="sm" onClick={() => onUnpublishPaper(paper.id)} title="Unpublish" className="h-8 w-8 p-0 text-emerald-400 hover:bg-emerald-400/10 hover:text-emerald-300">

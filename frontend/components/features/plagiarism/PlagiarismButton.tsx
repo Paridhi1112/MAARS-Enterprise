@@ -32,7 +32,7 @@ export const PlagiarismButton: React.FC<PlagiarismButtonProps> = ({ onClick, isS
                 className="h-9 px-4 min-w-[140px] flex items-center justify-center gap-2 bg-amber-500/10 border border-amber-500/50 text-amber-500 font-medium rounded-lg cursor-wait"
             >
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span className="text-sm">Scanning {progress}%</span>
+                <span className="text-sm">Scanning... {progress}%</span>
             </button>
         );
     }
@@ -46,10 +46,10 @@ export const PlagiarismButton: React.FC<PlagiarismButtonProps> = ({ onClick, isS
             >
                 <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4" />
-                    <span className="text-sm">Result</span>
+                    <span className="text-sm">Similarity</span>
                 </div>
                 <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${getBadgeColor(result.status)}`}>
-                    {result.similarity_score}%
+                    {Number(result.similarity_score).toFixed(1)}%
                 </span>
             </button>
         );

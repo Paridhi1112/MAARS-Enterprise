@@ -167,6 +167,19 @@ class SavePaperRequest(BaseModel):
     user_id: str
     is_public: bool = False
     plagiarism_score: float = 0
+    source_paper_id: Optional[str] = None
+
+class UpdatePaperRequest(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    author: Optional[str] = None
+    is_public: Optional[bool] = None
+    plagiarism_score: Optional[float] = None
+    source_paper_id: Optional[str] = None
+
+class HumanizeRequest(BaseModel):
+    title: Optional[str] = None
+    content: str
 
 # ============================================================================
 # Shared Paper Storage (File-based JSON)
@@ -869,11 +882,56 @@ async def save_paper(request: SavePaperRequest):
         "user_id": request.user_id,
         "is_public": request.is_public,
         "plagiarism_score": request.plagiarism_score,
+        "source_paper_id": request.source_paper_id,
+        "updated_at": datetime.now().isoformat(),
         "created_at": datetime.now().isoformat(),
     }
     papers_db.insert(0, paper)
     save_papers(papers_db)
     return paper
+
+def _apply_paper_update(paper: dict, request: UpdatePaperRequest) -> None:
+    if request.title is not None:
+        paper["title"] = request.title
+    if request.content is not None:
+        paper["content"] = request.content
+    if request.author is not None:
+        paper["author"] = request.author
+    if request.is_public is not None:
+        paper["is_public"] = request.is_public
+    if request.plagiarism_score is not None:
+        paper["plagiarism_score"] = request.plagiarism_score
+    if request.source_paper_id is not None:
+        paper["source_paper_id"] = request.source_paper_id
+    paper["updated_at"] = datetime.now().isoformat()
+
+@app.put("/papers/{paper_id}")
+async def update_paper(paper_id: str, request: UpdatePaperRequest):
+    """Update a paper and keep linked published copies in sync."""
+    global papers_db
+
+    related_ids = {paper_id}
+    target_paper = next((paper for paper in papers_db if paper["id"] == paper_id), None)
+    if target_paper and target_paper.get("source_paper_id"):
+        related_ids.add(str(target_paper["source_paper_id"]))
+
+    for paper in papers_db:
+        if paper.get("source_paper_id") == paper_id:
+            related_ids.add(paper["id"])
+
+    updated_count = 0
+    updated_papers: list[dict] = []
+    for paper in papers_db:
+        if paper["id"] in related_ids or paper.get("source_paper_id") in related_ids:
+            _apply_paper_update(paper, request)
+            updated_count += 1
+            updated_papers.append(paper)
+
+    if updated_count == 0:
+        raise HTTPException(status_code=404, detail="Paper not found")
+
+    save_papers(papers_db)
+    return {"updated_count": updated_count, "papers": updated_papers}
 
 @app.get("/papers")
 async def get_papers():
@@ -884,9 +942,58 @@ async def get_papers():
 async def delete_paper(paper_id: str):
     """Delete a paper from the shared library."""
     global papers_db
-    papers_db = [p for p in papers_db if p["id"] != paper_id]
+    related_ids = {paper_id}
+    for paper in papers_db:
+        if paper["id"] == paper_id and paper.get("source_paper_id"):
+            related_ids.add(str(paper["source_paper_id"]))
+        if paper.get("source_paper_id") == paper_id:
+            related_ids.add(paper["id"])
+
+    papers_db = [p for p in papers_db if p["id"] not in related_ids and p.get("source_paper_id") not in related_ids]
     save_papers(papers_db)
     return {"status": "deleted"}
+
+@app.post("/humanize")
+async def humanize_paper(request: HumanizeRequest):
+    """Rewrite a paper to sound more natural while preserving meaning and structure."""
+    prompt = f"""You are an expert academic editor and senior research writer.
+
+Rewrite the following research paper so it reads like a real human researcher wrote it from scratch.
+The result must sound natural, original, and polished, not like a light paraphrase or copy of the source.
+
+Title: {request.title or 'Research Paper'}
+
+Content:
+{request.content}
+
+Rules:
+- Preserve the meaning, technical accuracy, citations, markdown structure, and section headings.
+- Reframe the wording of every paragraph in fresh language.
+- Avoid copying sentence structure or long phrases from the source.
+- Use smoother transitions, varied sentence length, and a more human academic voice.
+- Remove repetitive, robotic, or template-like phrasing.
+- Keep terms, citations, and named methods only when they are necessary for correctness.
+- Return ONLY the rewritten markdown content.
+"""
+
+    try:
+        draft = await invoke_llm_with_timeout(prompt, timeout_seconds=40)
+        polish_prompt = f"""You are refining a draft that should sound fully human-written.
+
+Take this rewritten paper and make it even more natural, conversational in tone where appropriate, and clearly written by a knowledgeable person rather than generated text.
+Do not reintroduce boilerplate, repeated phrasing, or near-copies of the original wording.
+Preserve all citations, markdown structure, and section headings.
+
+Draft:
+{draft}
+
+Return ONLY the final markdown content.
+"""
+        humanized_content = await invoke_llm_with_timeout(polish_prompt, timeout_seconds=40)
+        return {"humanized_content": humanized_content.strip()}
+    except Exception as e:
+        print(f"Humanize error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to humanize paper")
 
 @app.get("/stats")
 async def get_stats():
